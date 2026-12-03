@@ -1,3 +1,10 @@
+# [0.2.0](https://github.com/Timminater/neerslag-radar-card/compare/0.1.2...0.2.0) (2026-12-03)
+
+
+### Features
+
+* voeg instelbare tijdlabels, verticale rasterlijnen en SVG-tekstgroottes toe ([#4](https://github.com/Timminater/neerslag-radar-card/issues/4)) ([c0d046e](https://github.com/Timminater/neerslag-radar-card/commit/c0d046ea5f3d651bdc02c74b45628e3e3ab5c065)), closes [#3](https://github.com/Timminater/neerslag-radar-card/issues/3)
+
 ## [0.1.2](https://github.com/Timminater/neerslag-radar-card/compare/0.1.1...0.1.2) (2026-07-23)
 
 
