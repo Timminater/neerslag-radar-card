@@ -1,3 +1,4 @@
+import { TIME_FORMATS, TIME_LABEL_INTERVALS } from "./types";
 import type {
   ChartRange,
   ForecastPoint,
@@ -6,6 +7,7 @@ import type {
   LocationForecast,
   ParsedPoint,
   ProviderForecast,
+  RadarConfig,
   TooltipItem,
 } from "./types";
 
@@ -21,7 +23,8 @@ export function parseForecastPoint(value: unknown): ParsedPoint | undefined {
   const interval = value.interval_minutes;
   const precipitation = value.precipitation;
   const intensity = value.precipitation_intensity;
-  const start = typeof datetime === "string" ? Date.parse(datetime) : Number.NaN;
+  if (typeof datetime !== "string") return undefined;
+  const start = Date.parse(datetime);
   if (!Number.isFinite(start) || typeof interval !== "number" || interval <= 0 ||
       typeof precipitation !== "number" || !Number.isFinite(precipitation) ||
       typeof intensity !== "number" || !Number.isFinite(intensity)) return undefined;
@@ -102,10 +105,19 @@ export function tooltipAt(providers: ProviderForecast[], timestamp: number): Too
   });
 }
 
-export function validateConfig(config: unknown): asserts config is { type: string; location_id?: string; title?: string } {
+export function validateConfig(config: unknown): asserts config is RadarConfig {
   if (!isRecord(config) || config.type !== "custom:neerslag-radar-card" ||
       (config.location_id !== undefined && typeof config.location_id !== "string") ||
       (config.title !== undefined && typeof config.title !== "string")) {
     throw new Error("Invalid configuration for custom:neerslag-radar-card");
+  }
+  if (config.time_format !== undefined && !TIME_FORMATS.some((format) => format === config.time_format)) {
+    throw new Error(`Invalid time_format: choose ${TIME_FORMATS.join(", ")}`);
+  }
+  if (config.time_label_interval !== undefined && !TIME_LABEL_INTERVALS.some((minutes) => minutes === config.time_label_interval)) {
+    throw new Error(`Invalid time_label_interval: choose a number in minutes (${TIME_LABEL_INTERVALS.join(", ")})`);
+  }
+  if (config.show_vertical_grid !== undefined && typeof config.show_vertical_grid !== "boolean") {
+    throw new Error("Invalid show_vertical_grid: expected true or false");
   }
 }

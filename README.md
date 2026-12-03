@@ -23,7 +23,42 @@ location_id: utrecht-centre
 title: Neerslag in Utrecht # optioneel
 ```
 
-`location_id` is verplicht. De visuele editor toont alle geldige lokale locaties, zodat je deze waarde normaal niet zelf hoeft op te zoeken.
+De visuele editor toont de beschikbare locaties. Bij één locatie mag je `location_id` weglaten. Bij meerdere locaties kies je welke verwachting de kaart toont.
+
+### Tijdnotatie en verticale rasterlijnen
+
+In de visuele editor en in YAML kun je dezelfde drie grafiekopties instellen. Een bestaande kaart houdt standaard de drie tijdlabels (begin, midden en einde), de tijdnotatie van de ingestelde taal en alleen horizontale rasterlijnen.
+
+| YAML-optie | Waarden | Werking |
+| --- | --- | --- |
+| `time_format` | `auto` (standaard), `"12h"`, `"24h"` | Bepaalt de kloknotatie op de tijdas én in de tooltip. De tijdzone blijft die van Home Assistant. |
+| `time_label_interval` | `5`, `10`, `15`, `30` of `60` minuten | Plaatst markeringen op vaste kloktijden. Laat de optie weg voor de drie standaardlabels. |
+| `show_vertical_grid` | `true` of `false` (standaard) | Tekent een verticale lijn bij elke tijdmarkering. Werkt ook met de drie standaardlabels. |
+
+Voorbeeld met een 24-uursklok en kwartierlijnen:
+
+```yaml
+type: custom:neerslag-radar-card
+location_id: utrecht-centre
+time_format: "24h"
+time_label_interval: 15
+show_vertical_grid: true
+```
+
+Begint de verwachting om 14:07, dan staat de eerste kwartierlijn om 14:15, gevolgd door 14:30 en 14:45. Bij veel markeringen slaat de kaart tijdlabels over om ze leesbaar te houden. De verticale lijnen volgen het gekozen interval. Valt de hele verwachting tussen twee markeringen, dan zie je de begin- en eindtijd.
+
+### Lettergrootte met card_mod
+
+Onder `ha-card` kun je de SVG-tekst aanpassen met twee CSS-variabelen. `--neerslag-radar-tick-font-size` geldt voor de tijdlabels en de getallen op de neerslagas (standaard `10px`). `--neerslag-radar-axis-font-size` geldt voor de eenheid boven de neerslagas (standaard `9px`). De tekst schaalt mee met de SVG. Voeg bijvoorbeeld dit blok toe aan de kaart-YAML:
+
+```yaml
+card_mod:
+  style: |
+    ha-card {
+      --neerslag-radar-tick-font-size: 13px;
+      --neerslag-radar-axis-font-size: 11px;
+    }
+```
 
 ## Benodigd sensorcontract
 
@@ -80,7 +115,7 @@ npm test
 npm run build
 ```
 
-De bundel komt in `dist/neerslag-radar-card.js`. De testset controleert parsing en schema-validatie, locatiegroepering en global-uitsluiting, intervallen, grafiekbereiken en curveclamping, tooltip-intervals, verlopen/stale data en configuratievalidatie.
+De bundel komt in `dist/neerslag-radar-card.js`. De regressietests controleren onder meer het sensorcontract, de grafiekgeometrie, de bestaande standaardweergave, kloknotatie en tijdzones, de uitlijning van rasterlijnen en het bewaren van YAML-instellingen in de visuele editor.
 
 ## English
 
@@ -92,6 +127,39 @@ Add `https://github.com/Timminater/neerslag-radar-card` as a custom HACS reposit
 type: custom:neerslag-radar-card
 location_id: utrecht-centre
 title: Rain in Utrecht # optional
+```
+
+### Chart options
+
+The visual editor and YAML support the following settings. Existing cards retain three time labels (start, midpoint and end), the locale's time format and horizontal grid lines.
+
+| YAML option | Values | Effect |
+| --- | --- | --- |
+| `time_format` | `auto` (default), `"12h"`, `"24h"` | Sets the clock on both the time axis and the tooltip. Times use Home Assistant’s time zone. |
+| `time_label_interval` | `5`, `10`, `15`, `30` or `60` minutes | Places ticks at clock-aligned intervals. Omit this option for the original three labels. |
+| `show_vertical_grid` | `true` or `false` (default) | Draws a line at each time tick, including when using the original three labels. |
+
+For example, to show quarter-hour grid lines and a 24-hour clock:
+
+```yaml
+type: custom:neerslag-radar-card
+location_id: utrecht-centre
+time_format: "24h"
+time_label_interval: 15
+show_vertical_grid: true
+```
+
+A forecast starting at 14:07 has quarter-hour ticks at 14:15, 14:30 and so on. When ticks are close together, the card skips some labels and keeps the grid lines. If the whole forecast falls between ticks, the card labels the start and end.
+
+To change SVG text sizes with card_mod, add the block below to the card YAML. The tick size applies to both the times and the precipitation values (default `10px`). The axis size applies to the precipitation unit (default `9px`). Both scale with the SVG.
+
+```yaml
+card_mod:
+  style: |
+    ha-card {
+      --neerslag-radar-tick-font-size: 13px;
+      --neerslag-radar-axis-font-size: 11px;
+    }
 ```
 
 The card scans `sensor.*` entities whose attributes have `forecast_schema_version: 1`, `location_id`, `location_name`, `provider`, and `forecast`. Provider `global` is always ignored. A forecast point needs UTC ISO `datetime`, positive `interval_minutes`, `precipitation` (mm/interval), and `precipitation_intensity` (mm/h); `probability`, `uncertainty`, and `source` are optional.
