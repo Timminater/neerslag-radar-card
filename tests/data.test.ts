@@ -63,3 +63,26 @@ describe("forecast contract", () => {
     expect(() => validateConfig({ type: "custom:neerslag-radar-card", location_id: 42 })).toThrow(/Invalid/);
   });
 });
+
+describe("chart display configuration", () => {
+  const base = { type: "custom:neerslag-radar-card", card_mod: { style: "ha-card { color: navy; }" } };
+
+  it("accepts a card_mod-only dashboard and all supported display options", () => {
+    expect(() => validateConfig(base)).not.toThrow();
+    for (const time_format of ["auto", "12h", "24h"]) {
+      for (const time_label_interval of [5, 10, 15, 30, 60]) {
+        expect(() => validateConfig({ ...base, time_format, time_label_interval, show_vertical_grid: true })).not.toThrow();
+      }
+    }
+    expect(() => validateConfig({ ...base, show_vertical_grid: false })).not.toThrow();
+  });
+
+  it.each([
+    { time_format: true }, { time_format: "24" }, { time_format: null },
+    { time_label_interval: 0 }, { time_label_interval: -5 }, { time_label_interval: "15" },
+    { time_label_interval: 7.5 }, { time_label_interval: 20 }, { time_label_interval: Infinity },
+    { show_vertical_grid: "false" }, { show_vertical_grid: 1 }, { show_vertical_grid: null },
+  ])("rejects an unsupported value %j", (option) => {
+    expect(() => validateConfig({ ...base, ...option })).toThrow();
+  });
+});

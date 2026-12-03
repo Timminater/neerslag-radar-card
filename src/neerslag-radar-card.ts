@@ -1,5 +1,7 @@
-import { LitElement, css, html, svg } from "lit";
-import { clampTooltipCenter, PLOT, seriesPath } from "./chart";
+import { LitElement, css, html, nothing, svg } from "lit";
+import { guard } from "lit/directives/guard.js";
+import { ref } from "lit/directives/ref.js";
+import { clampTooltipCenter, createTimeFormatter, fitTimeLabels, PLOT, seriesPath, timeTicks } from "./chart";
 import { activeProviders, chartRange, collectLocations, tooltipAt, validateConfig } from "./data";
 import { t } from "./i18n";
 import "./editor";
@@ -34,10 +36,12 @@ function providerName(provider: string): string {
 
 export class NeerslagRadarCard extends LitElement {
   static properties = { hass: { attribute: false } };
-  hass?: HomeAssistant;
+  declare hass?: HomeAssistant;
   private config?: RadarConfig;
   private hiddenProviders = new Set<string>();
   private hover?: { timestamp: number; items: TooltipItem[] };
+  private labelsNeedLayout = false;
+  private labelObserver?: ResizeObserver;
 
   static styles = css`
     :host { display: block; }
@@ -51,8 +55,9 @@ export class NeerslagRadarCard extends LitElement {
     .chart-wrap { position: relative; }
     .chart { width: 100%; display: block; outline: none; touch-action: pan-y; }
     .grid { stroke: var(--divider-color, #d0d0d0); stroke-opacity: .65; stroke-width: 1; }
-    .axis, .tick { fill: var(--secondary-text-color); font-size: 10px; }
-    .axis { font-size: 9px; }
+    .axis, .tick { fill: var(--secondary-text-color); }
+    .tick { font-size: var(--neerslag-radar-tick-font-size, 10px); }
+    .axis { font-size: var(--neerslag-radar-axis-font-size, 9px); }
     path.series { fill: none; stroke: var(--series-color); stroke-width: 2.5; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
     path.unavailable { stroke-dasharray: 5 4; opacity: .56; }
     .cursor { stroke: var(--secondary-text-color); stroke-width: 1; stroke-dasharray: 3 3; }
@@ -81,7 +86,11 @@ export class NeerslagRadarCard extends LitElement {
     @media (max-width: 400px) { .content { padding-inline: 10px; } }
   `;
 
-  setConfig(config: RadarConfig): void { validateConfig(config); this.config = { ...config }; }
+  setConfig(config: RadarConfig): void {
+    validateConfig(config);
+    this.config = { ...config };
+    this.requestUpdate();
+  }
   getCardSize(): number { return 4; }
   getGridOptions() { return { columns: 12, min_columns: 6, max_columns: 12, min_rows: 3 }; }
 
@@ -93,6 +102,12 @@ export class NeerslagRadarCard extends LitElement {
   static getEntitySuggestion(): undefined { return undefined; }
 
   protected updated(): void {
+    if (this.labelsNeedLayout) {
+      this.observeChartLabels();
+      this.fitAxisUnit();
+      this.fitAxisLabels();
+      this.labelsNeedLayout = false;
+    }
     const wrapper = this.renderRoot.querySelector<HTMLElement>(".chart-wrap");
     const tooltip = this.renderRoot.querySelector<HTMLElement>(".tooltip");
     if (!wrapper || !tooltip) return;
@@ -108,10 +123,6 @@ export class NeerslagRadarCard extends LitElement {
   }
 
   private locale(): string { return this.hass?.locale?.language ?? this.hass?.config.language ?? "en"; }
-  private timeZone(): string | undefined { return this.hass?.config.time_zone; }
-  private formatTime(timestamp: number): string {
-    return new Intl.DateTimeFormat(this.locale(), { hour: "2-digit", minute: "2-digit", timeZone: this.timeZone() }).format(timestamp);
-  }
   private formatNumber(value: number): string { return new Intl.NumberFormat(this.locale(), { maximumFractionDigits: 2 }).format(value); }
   private providerKey(provider: ProviderForecast): string { return `${provider.provider}|${provider.entityId}`; }
   private toggle(provider: ProviderForecast): void {
@@ -141,11 +152,88 @@ export class NeerslagRadarCard extends LitElement {
     this.requestUpdate();
   }
 
+  // Lit also clears the ref on disconnect. Font changes from card_mod can
+  // arrive after the first render without triggering a Home Assistant update.
+  private chartRef(chart?: Element): void {
+    if (!chart) this.labelObserver?.disconnect();
+    else if (this.hasUpdated) this.observeChartLabels();
+  }
+
+  private observeChartLabels(): void {
+    if (typeof ResizeObserver === "undefined") return;
+    this.labelObserver ??= new ResizeObserver(() => {
+      this.fitAxisUnit();
+      this.fitAxisLabels();
+    });
+    this.labelObserver.disconnect();
+    for (const selector of [".axis", ".highest-tick", ".time-tick"]) {
+      const label = this.renderRoot.querySelector(selector);
+      if (label) this.labelObserver.observe(label);
+    }
+  }
+
+  private fitAxisLabels(): void {
+    const interval = this.config?.time_label_interval;
+    if (!interval) return;
+    const labels = Array.from(this.renderRoot.querySelectorAll<SVGTextElement>(".time-tick[data-time]"));
+    const minute = new Intl.DateTimeFormat("en", { minute: "numeric", timeZone: this.hass?.config.time_zone });
+    const layout = fitTimeLabels(labels.map((label) => ({
+      x: Number(label.getAttribute("x")),
+      width: label.getComputedTextLength?.() || (label.textContent?.length ?? 0) * 7,
+      minute: Number(minute.format(Number(label.dataset.time))),
+    })), interval);
+    labels.forEach((label, index) => {
+      label.setAttribute("dx", String(layout[index].dx));
+      label.setAttribute("visibility", layout[index].visible ? "visible" : "hidden");
+    });
+  }
+
+  private renderTimeAxis(range: ChartRange, formatter: Intl.DateTimeFormat) {
+    const interval = this.config?.time_label_interval;
+    const grid = this.config?.show_vertical_grid;
+    const timeZone = this.hass?.config.time_zone;
+    // Hover and unrelated hass updates leave the text and its measurements intact.
+    return guard([range.start, range.end, this.locale(), timeZone, this.config?.time_format, interval, grid], () => {
+      this.labelsNeedLayout = true;
+      const width = PLOT.width - PLOT.left - PLOT.right;
+      return timeTicks(range, interval, timeZone).map((time, index) => {
+        const x = PLOT.left + (time - range.start) / (range.end - range.start) * width;
+        const label = formatter.format(time);
+        return svg`
+          ${grid ? svg`<line class="grid vertical-grid" x1=${x} x2=${x} y1=${PLOT.top} y2=${PLOT.height - PLOT.bottom} />` : nothing}
+          ${interval
+            ? svg`<text class="tick time-tick" x=${x} y=${PLOT.height - 10} text-anchor="middle"
+                data-time=${time}>${label}</text>`
+            : svg`<text class="tick time-tick" x=${x} y=${PLOT.height - 10}
+                text-anchor=${index === 0 ? "start" : index === 2 ? "end" : "middle"}>${label}</text>`}`;
+      });
+    });
+  }
+
+  private fitAxisUnit(): void {
+    const chart = this.renderRoot.querySelector<SVGSVGElement>(".chart");
+    const unit = chart?.querySelector<SVGTextElement>(".axis");
+    const highest = chart?.querySelector<SVGTextElement>(".highest-tick");
+    if (!chart || !unit?.getBBox || !highest) return;
+
+    // getBBox is in SVG units and excludes the element's own transform.
+    const title = unit.getBBox();
+    const value = highest.getBBox();
+    const shift = title.x + title.width + 2 > value.x
+      ? Math.min(0, value.y - 2 - (title.y + title.height)) : 0;
+    if (shift) unit.setAttribute("transform", `translate(0 ${shift})`);
+    else unit.removeAttribute("transform");
+    const top = Math.min(0, Math.floor(title.y + shift - 1), Math.floor(value.y - 1));
+    chart.setAttribute("viewBox", `0 ${top} ${PLOT.width} ${PLOT.height - top}`);
+  }
+
   private renderChart(providers: ProviderForecast[], range: ChartRange) {
     const language = this.locale();
     const plotHeight = PLOT.height - PLOT.top - PLOT.bottom;
     const plotWidth = PLOT.width - PLOT.left - PLOT.right;
     const ticks = [0, .5, 1];
+    const timeZone = this.hass?.config.time_zone;
+    const formatter = createTimeFormatter(language, timeZone, this.config?.time_format);
     const shown = providers.filter((provider) => !this.hiddenProviders.has(this.providerKey(provider)));
     const cursorX = this.hover ? PLOT.left + ((this.hover.timestamp - range.start) / (range.end - range.start)) * plotWidth : undefined;
     return html`
@@ -159,15 +247,15 @@ export class NeerslagRadarCard extends LitElement {
         })}
       </div>
       <div class="chart-wrap">
-      <svg class="chart" viewBox="0 0 ${PLOT.width} ${PLOT.height}" role="img" tabindex="0"
+      <svg ${ref(this.chartRef)} class="chart" viewBox="0 0 ${PLOT.width} ${PLOT.height}" role="img" tabindex="0"
         aria-label=${t(language, "intensity")}
         @pointermove=${(event: PointerEvent) => this.setHover(event, range, shown)}
         @pointerleave=${() => { this.hover = undefined; this.requestUpdate(); }}
         @keydown=${(event: KeyboardEvent) => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) { event.preventDefault(); this.setHover(event, range, shown); } }}>
         ${ticks.map((tick) => svg`<g><line class="grid" x1=${PLOT.left} x2=${PLOT.width - PLOT.right} y1=${PLOT.top + plotHeight * (1 - tick)} y2=${PLOT.top + plotHeight * (1 - tick)} />
-          <text class="tick" x=${PLOT.left - 5} y=${PLOT.top + plotHeight * (1 - tick) + 3} text-anchor="end">${this.formatNumber(range.maxY * tick)}</text></g>`)}
-        <text class="axis" x="5" y="12">mm/u</text>
-        ${[0, .5, 1].map((tick) => svg`<text class="tick" x=${PLOT.left + plotWidth * tick} y=${PLOT.height - 10} text-anchor=${tick === 0 ? "start" : tick === 1 ? "end" : "middle"}>${this.formatTime(range.start + (range.end - range.start) * tick)}</text>`)}
+          <text class=${tick === 1 ? "tick highest-tick" : "tick"} x=${PLOT.left - 5} y=${PLOT.top + plotHeight * (1 - tick) + 3} text-anchor="end">${this.formatNumber(range.maxY * tick)}</text></g>`)}
+        <text class="axis" x="5" y="12">${t(language, "intensityUnit")}</text>
+        ${this.renderTimeAxis(range, formatter)}
         ${shown.map((provider) => svg`<path class="series ${provider.unavailable ? "unavailable" : ""}" style=${`--series-color:${providerColor(provider.provider)}`} d=${seriesPath(provider, range)} />`)}
         ${cursorX !== undefined ? svg`<line class="cursor" x1=${cursorX} x2=${cursorX} y1=${PLOT.top} y2=${PLOT.top + plotHeight} />` : null}
       </svg>
@@ -175,7 +263,7 @@ export class NeerslagRadarCard extends LitElement {
         class="tooltip"
         data-anchor-ratio=${cursorX / PLOT.width}
         role="status">
-        ${this.hover.items.map((item) => html`<div><strong>${providerName(item.provider)}</strong>: ${this.formatTime(item.point.start)}–${this.formatTime(item.point.end)} · ${this.formatNumber(item.point.precipitation_intensity)} ${t(language, "intensityUnit")} · ${this.formatNumber(item.point.precipitation)} mm</div>`)}</div>` : null}
+        ${this.hover.items.map((item) => html`<div><strong>${providerName(item.provider)}</strong>: ${formatter.format(item.point.start)}–${formatter.format(item.point.end)} · ${this.formatNumber(item.point.precipitation_intensity)} ${t(language, "intensityUnit")} · ${this.formatNumber(item.point.precipitation)} mm</div>`)}</div>` : null}
       </div>`;
   }
 

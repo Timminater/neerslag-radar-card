@@ -8,10 +8,18 @@ export interface ForecastPoint {
   source?: string;
 }
 
+export const TIME_FORMATS = ["auto", "12h", "24h"] as const;
+export type TimeFormat = (typeof TIME_FORMATS)[number];
+export const TIME_LABEL_INTERVALS = [5, 10, 15, 30, 60] as const;
+export type TimeLabelInterval = (typeof TIME_LABEL_INTERVALS)[number];
+
 export interface RadarConfig {
   type: "custom:neerslag-radar-card";
   location_id?: string;
   title?: string;
+  time_format?: TimeFormat;
+  time_label_interval?: TimeLabelInterval;
+  show_vertical_grid?: boolean;
 }
 
 export interface HassEntity {

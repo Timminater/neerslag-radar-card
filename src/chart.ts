@@ -1,4 +1,5 @@
-import type { ChartRange, ParsedPoint, ProviderForecast } from "./types";
+import type { ChartRange, ParsedPoint, ProviderForecast, TimeFormat, TimeLabelInterval } from "./types";
+import { TIME_LABEL_INTERVALS } from "./types";
 
 /** Monotone cubic interpolation (Fritsch-Carlson): never overshoots adjacent values. */
 export function monotonePath(points: Array<{ x: number; y: number }>): string {
@@ -25,6 +26,53 @@ export function monotonePath(points: Array<{ x: number; y: number }>): string {
 }
 
 export const PLOT = { width: 600, height: 220, left: 46, right: 12, top: 18, bottom: 34 };
+
+export function createTimeFormatter(language: string, timeZone?: string, timeFormat?: TimeFormat): Intl.DateTimeFormat {
+  const options: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", timeZone };
+  if (timeFormat === "24h") options.hourCycle = "h23";
+  if (timeFormat === "12h") options.hourCycle = "h12";
+  return new Intl.DateTimeFormat(language, options);
+}
+
+export function timeTicks(range: ChartRange, interval?: TimeLabelInterval, timeZone?: string): number[] {
+  const { start, end } = range;
+  if (!interval) return [start, start + (end - start) / 2, end];
+
+  const minute = 60_000;
+  const localMinute = new Intl.DateTimeFormat("en", { timeZone, minute: "numeric" });
+  // All supported intervals are multiples of five minutes. Check the displayed
+  // minute at each candidate so fractional offsets and DST changes stay aligned.
+  let time = Math.ceil(start / minute) * minute;
+  const ticks: number[] = [];
+  while (time <= end) {
+    const wallMinute = Number(localMinute.format(time));
+    if (wallMinute % interval === 0) ticks.push(time);
+    time += (5 - wallMinute % 5) * minute;
+  }
+  return ticks.length ? ticks : [start, end];
+}
+
+/** Keep end labels and thin interior labels on clock boundaries using their rendered SVG widths. */
+export function fitTimeLabels(labels: { x: number; width: number; minute: number }[], interval: TimeLabelInterval) {
+  if (!labels.length) return [];
+  const gap = 5;
+  const spacing = labels.length > 1 ? (labels.at(-1)!.x - labels[0].x) / (labels.length - 1) : Infinity;
+  const minimum = Math.max(...labels.map((label) => label.width)) + gap;
+  const step = TIME_LABEL_INTERVALS.find((minutes) => minutes % interval === 0 && spacing * minutes / interval >= minimum) ?? 60;
+  const boxes = labels.map(({ x, width }) => {
+    // Center over the grid line, moving only as far as necessary at the SVG edges.
+    const left = Math.max(1, Math.min(x - width / 2, PLOT.width - 1 - width));
+    return { left, right: left + width, dx: left + width / 2 - x };
+  });
+  const end = boxes.length - 1;
+  let right = -Infinity;
+  return boxes.map((box, index) => {
+    const interior = labels[index].minute % step === 0 && box.right + gap <= boxes[end].left;
+    const visible = (index === 0 || index === end || interior) && right + gap <= box.left;
+    if (visible) right = box.right;
+    return { dx: box.dx, visible };
+  });
+}
 
 export function clampTooltipCenter(
   anchor: number,
